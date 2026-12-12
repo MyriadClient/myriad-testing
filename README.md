@@ -8,6 +8,13 @@ and what the server answered, what the game said, the player tick by tick, the p
 Tests live with the addon they test (`src/gametest` in the addon's repository); this repository is the framework, the
 runner, the driver the command line talks to, and the command line itself.
 
+## Choosing a test
+
+For JUnit tests of module toggles, events and jobs without Minecraft, use the core 2.20
+[test kit](https://myriadclient.dev/docs/develop/testing#module-unit-tests) in the addon's `src/test`.
+Myriad Testing runs `src/gametest` when the behaviour needs a real player, world or server. It restores
+settings for every module before enabling any of them and remembers the player's choice during suspensions.
+
 ## Writing tests
 
 An addon's tests go in a `gametest` source set, which the addon plugin sets up when `src/gametest` exists:

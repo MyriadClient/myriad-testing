@@ -4,7 +4,7 @@ import com.google.gson.JsonObject;
 import dev.myriadclient.api.Myriad;
 import dev.myriadclient.api.module.Module;
 
-import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -15,23 +15,29 @@ public final class Journal {
 	private record State(boolean enabled, JsonObject settings) {
 	}
 
-	private final Map<Module, State> before = new IdentityHashMap<>();
+	private final Map<Module, State> before = new LinkedHashMap<>();
 
 	/** Remembers every module as it is now. */
 	public void snapshot() {
 		before.clear();
-		for (Module m : Myriad.modules()) before.put(m, new State(m.isEnabled(), m.settings.toJson()));
+		for (Module m : Myriad.modules()) before.put(m, new State(m.isEnabled() || m.isSuspended(), m.settings.toJson()));
 	}
 
-	/** Puts every module back as it was at the snapshot: settings first, then on or off (silently). */
+	/** Clear pending choices too, so releasing a suspension cannot revive a module during setup. */
+	public void disableAll() {
+		for (Module m : before.keySet()) m.setEnabledSilently(false);
+	}
+
+	/** Restore every setting before any onEnable reads another module's state. */
 	public void restore() {
-		for (var e : before.entrySet()) {
-			Module m = e.getKey();
-			State s = e.getValue();
-			if (m.isEnabled() && !s.enabled()) m.setEnabledSilently(false);
-			m.settings.fromJson(s.settings());
-			if (!m.isEnabled() && s.enabled()) m.setEnabledSilently(true);
+		try {
+			disableAll();
+			before.forEach((module, state) -> module.settings.fromJson(state.settings()));
+			before.forEach((module, state) -> {
+				if (state.enabled()) module.setEnabledSilently(true);
+			});
+		} finally {
+			before.clear();
 		}
-		before.clear();
 	}
 }

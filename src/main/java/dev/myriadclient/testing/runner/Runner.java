@@ -3,7 +3,6 @@ package dev.myriadclient.testing.runner;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.myriadclient.api.Myriad;
-import dev.myriadclient.api.module.Module;
 import dev.myriadclient.testing.GrimFlag;
 import dev.myriadclient.testing.Test;
 import dev.myriadclient.testing.TestContext;
@@ -220,7 +219,7 @@ public final class Runner {
 			t.waitUntil("the world has loaded", () -> !(mc.gui.screen() instanceof LevelLoadingScreen) && !(mc.gui.screen() instanceof DeathScreen), 600);
 			t.onGame(() -> {
 				journal.snapshot();
-				for (Module m : List.copyOf(Myriad.modules().enabled())) m.setEnabled(false);
+				journal.disableAll();
 				if (mc.gui.screen() != null) mc.gui.setScreen(null);
 			});
 			// In creative for the way back: a fall the last test left you in (an elytra flight) would kill you on landing.
