@@ -135,8 +135,11 @@ public final class Driver {
 		}, results -> {
 			JsonObject o = new JsonObject();
 			o.addProperty("type", "done");
-			o.addProperty("passed", results.stream().filter(Runner.Result::ok).count());
+			o.addProperty("passed", results.stream().filter(r -> r.ok() && !r.skipped()).count());
+			o.addProperty("flagged", results.stream().filter(r -> r.outcome().equals("FLAG")).count());
+			o.addProperty("skipped", results.stream().filter(Runner.Result::skipped).count());
 			o.addProperty("failed", results.stream().filter(r -> !r.ok()).count());
+			o.addProperty("incomplete", results.size() != cases.size());
 			o.addProperty("millis", System.currentTimeMillis() - started);
 			synchronized (out) {
 				out.println(o);

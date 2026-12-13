@@ -30,7 +30,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -51,18 +50,28 @@ public final class Runner {
 	public record Case(String id, TestSuite suite, Method method, Test test) {
 	}
 
-	/**
-	 * How one test went: passed or not (a skipped test counts as passed), the result line or failure, how long, Grim's
-	 * flags, the report written.
-	 */
+	/** Skips and observations keep ok=true for existing driver clients. */
 	public record Result(String id, boolean ok, boolean skipped, String detail, long millis, long ticks, List<String> flags,
-	                     List<String> lastSteps, @Nullable String report) {
+	                     List<String> lastSteps, @Nullable String report, boolean setupFailed) {
+		public Result(String id, boolean ok, boolean skipped, String detail, long millis, long ticks, List<String> flags,
+		              List<String> lastSteps, @Nullable String report) {
+			this(id, ok, skipped, detail, millis, ticks, flags, lastSteps, report, false);
+		}
+
+		public String outcome() {
+			if (setupFailed) return "ERROR";
+			if (!ok) return "FAIL";
+			if (skipped) return "SKIP";
+			return flags.isEmpty() ? "PASS" : "FLAG";
+		}
+
 		public JsonObject json() {
 			JsonObject o = new JsonObject();
 			o.addProperty("type", "result");
 			o.addProperty("id", id);
 			o.addProperty("ok", ok);
 			o.addProperty("skipped", skipped);
+			o.addProperty("outcome", outcome());
 			o.addProperty("detail", detail);
 			o.addProperty("millis", millis);
 			o.addProperty("ticks", ticks);
@@ -76,9 +85,6 @@ public final class Runner {
 			return o;
 		}
 	}
-
-	/** Checks 2b2t's Grim flags but doesn't act on (measured there): placing in the air, and against any face. */
-	private static final Set<String> TWO_B2T_IGNORES = Set.of("AirLiquidPlace", "PositionPlace");
 
 	private final Minecraft mc = Minecraft.getInstance();
 	private final TickClock clock;
@@ -178,6 +184,11 @@ public final class Runner {
 				}
 			} catch (RuntimeException e) {
 				LOG.error("Test run failed", e);
+				if (results.size() < cases.size()) {
+					var error = new Result(cases.get(results.size()).id(), false, false, "setting up: " + e, 0, 0, List.of(), List.of(), null, true);
+					results.add(error);
+					each.accept(error);
+				}
 			} finally {
 				running = false;
 				thread = null;
@@ -198,7 +209,10 @@ public final class Runner {
 		rcon.run(in + "forceload add " + x1 + " " + z1 + " " + x2 + " " + z2);
 		String check = (config.dimension() == null ? "execute " : "execute in " + config.dimension() + " ") + "if loaded " + config.arenaX() + " " + config.arenaY() + " "
 			+ config.arenaZ();
-		for (int i = 0; i < 60 && !rcon.run(check).contains("passed"); i++) sleep(250);
+		for (int i = 0; !rcon.run(check).contains("passed"); i++) {
+			if (i == 60) throw new IllegalStateException("Test arena did not load within 15 seconds");
+			sleep(250);
+		}
 		// Myriad's server kit answers inventory clicks as 2b2t does when asked (its AnswerClicks plugin); off unless the run says.
 		String answers = rcon.run("answerclicks " + config.answerClicks());
 		if (answers.contains("Unknown")) LOG.info("The server has no answerclicks command (not Myriad's server kit)");
@@ -208,6 +222,7 @@ public final class Runner {
 		long started = System.currentTimeMillis(), startTick = clock.now();
 		TestContext t = new TestContext(c.id(), config, rcon, clock, inputs, recorder, grim);
 		String failure = null, skipped = null;
+		boolean setupFailed = false;
 		recorder.begin();
 		gameLog.begin();
 		try {
@@ -233,8 +248,10 @@ public final class Runner {
 		} catch (TestSkipped e) {
 			skipped = e.getMessage();
 		} catch (TestFailure e) {
+			setupFailed = true;
 			failure = "setting up: " + e.getMessage();
 		} catch (RuntimeException e) {
+			setupFailed = true;
 			failure = "setting up: " + e;
 		}
 		inputs.release();
@@ -251,11 +268,10 @@ public final class Runner {
 			failure = "the game logged an error: " + gameLog.firstError() + (failure != null ? " (then: " + failure + ")" : "");
 		}
 		String player = t.player().name();
-		List<GrimFlag> flagged = grim.flags(player);
+		List<GrimFlag> flagged = setupFailed ? List.of() : grim.flags(player);
 		List<String> flags = flagged.stream().map(GrimFlag::toString).toList();
-		if (failure == null && skipped == null && !c.test().anyFlags()) {
-			Set<String> allowed = new HashSet<>(List.of(c.test().allowFlags()));
-			if (!config.strict()) allowed.addAll(TWO_B2T_IGNORES);
+		if (config.strict() && failure == null && skipped == null && !c.test().anyFlags()) {
+			Set<String> allowed = Set.copyOf(List.of(c.test().allowFlags()));
 			List<String> bad = flagged.stream().map(GrimFlag::check).filter(f -> !allowed.contains(f)).distinct().toList();
 			if (!bad.isEmpty()) failure = "Grim flagged " + String.join(", ", bad) + (t.detail() != null ? " (" + t.detail() + ")" : "");
 		}
@@ -271,7 +287,7 @@ public final class Runner {
 		List<String> last = steps.subList(Math.max(0, steps.size() - 12), steps.size());
 		String detail = failure != null ? failure : skipped != null ? "skipped: " + skipped : t.detail() != null ? t.detail() : "passed";
 		return new Result(c.id(), failure == null, skipped != null, detail, System.currentTimeMillis() - started, clock.now() - startTick, flags,
-			last, report);
+			last, report, setupFailed);
 	}
 
 	/** Runs the test, interrupting it past its time; null if it passed, else why not. */

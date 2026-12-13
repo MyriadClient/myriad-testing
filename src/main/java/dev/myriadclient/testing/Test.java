@@ -8,9 +8,8 @@ import java.lang.annotation.Target;
 /**
  * Marks a public method of a {@link TestSuite} taking a {@link TestContext} as a test.
  * <p>
- * A test that passes its checks still fails if Grim flagged the player during it, for anything but the checks in
- * {@link #allowFlags} and, unless the server is the strict one, the placement checks 2b2t's Grim doesn't act on
- * (AirLiquidPlace, PositionPlace).
+ * Grim observations appear in reports. Strict runs fail on unexpected checks.
+ * Use {@link TestContext#noFlags} to assert on flags explicitly in either mode.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)

@@ -68,9 +68,9 @@ public final class TestingAddon implements MyriadAddon {
 		private int run(String filter) {
 			List<Runner.Case> cases = runner.select(filter.isBlank() ? List.of() : List.of(filter.split(" ")), List.of());
 			boolean started = runner.start(cases, Config.defaults(), r -> mc.execute(() -> {
-				if (r.ok()) info("PASS " + r.id() + ": " + r.detail());
-				else error("FAIL " + r.id() + ": " + r.detail());
-			}), results -> mc.execute(() -> info(results.stream().filter(Runner.Result::ok).count() + "/" + results.size() + " passed")));
+				if (r.ok()) info(r.outcome() + " " + r.id() + ": " + r.detail());
+				else error(r.outcome() + " " + r.id() + ": " + r.detail());
+			}), results -> mc.execute(() -> info(results.stream().filter(r -> r.ok() && !r.skipped()).count() + "/" + results.size() + " passed")));
 			if (!started) error("A run is going already");
 			return SINGLE_SUCCESS;
 		}

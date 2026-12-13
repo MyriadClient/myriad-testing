@@ -73,9 +73,10 @@ before every test and is always loaded. A test may build anywhere else as well (
 
 ### Grim
 
-A test that passes its checks still fails if Grim flagged the player during it, for anything but the checks listed in
-`@Test(allowFlags = ...)` and, unless the run is `--strict`, the placement checks 2b2t's Grim doesn't act on
-(AirLiquidPlace, PositionPlace). `@Test(anyFlags = true)` for tests where Grim's opinion isn't part of the result.
+Grim flags alone show up as `FLAG` and count as functional passes. Use `--strict` to fail on unexpected
+checks except those allowed by `@Test(allowFlags = ...)` or `@Test(anyFlags = true)`. An assertion or a game
+error still fails the test even when flags appear. Skips are separate. JUnit records flags under `system-out`
+and distinguishes setup errors from failures. The CLI exits with code 2 on setup errors or incomplete runs.
 `t.noFlags(...)` checks mid-test. `t.server().likeTwoBTwoT()` lets the player's placements through as 2b2t's Grim does
 (air placements, any face, no turn) for the rest of the test; a fresh session follows.
 

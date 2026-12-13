@@ -16,7 +16,7 @@ test whose id contains it ("scaffold", "tower").
 
 Options: --port N (the client's driver, 25610 by default), --rcon host:port, --rcon-password p, --server-log path
 (the test server's console log, for Grim's flags; defaults to Myriad's Grim test server next to this checkout),
---dimension id (the worker's), --strict (the server runs current Grim as shipped: ./start.sh --strict), --json (raw
+--dimension id (the worker's), --strict (fail on unexpected Grim flags), --json (raw
 result lines), --junit file.xml, --no-fresh-session, --answer-clicks off|on|pre|slots (the server answers inventory clicks
 as 2b2t does; off by default), -v.
 
@@ -29,7 +29,7 @@ setting, a changed default or static initialiser, a mixin change or a new test s
 Exit code 0 when everything passed, 1 when something failed, 2 when the client couldn't be reached or a build failed.
 """
 import argparse, glob, hashlib, json, os, socket, struct, subprocess, sys, time, zipfile
-from xml.sax.saxutils import escape
+import xml.etree.ElementTree as ET
 
 STATE = os.path.join(os.path.expanduser("~"), ".cache", "myriad-test")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -77,10 +77,21 @@ def config(args):
 
 # ---- running ------------------------------------------------------------------------------------------------------------
 
+def outcome(r):
+    # Older drivers lack the outcome field. Respect their explicit failure decisions.
+    if "outcome" in r:
+        return r["outcome"]
+    if not r["ok"]:
+        return "FAIL"
+    if r.get("skipped"):
+        return "SKIP"
+    return "FLAG" if r["flags"] else "PASS"
+
+
 def show(r, verbose):
-    mark = "SKIP" if r.get("skipped") else "PASS" if r["ok"] else "FAIL"
+    mark = outcome(r)
     print(f"{mark}  {r['millis'] / 1000:5.1f}s {r['ticks']:5d}t  {r['id']:<48} {r['detail']}", flush=True)
-    if r["flags"] and (verbose or not r["ok"]):
+    if r["flags"] and (verbose or not r["ok"] or mark == "FLAG"):
         print(f"        flags: {', '.join(r['flags'][:8])}{' ...' if len(r['flags']) > 8 else ''}")
     if not r["ok"]:
         for s in r.get("lastSteps", []):
@@ -102,15 +113,15 @@ def run(args, filters):
                 show(msg, args.verbose)
         elif msg["type"] == "error":
             print("error:", msg["message"], file=sys.stderr)
-            return 2
+            break
         elif msg["type"] == "done":
-            done = True
+            done = not msg.get("incomplete")
             break
     s.close()
     if not done:
-        # The connection ended without the runner's last line: the client crashed, froze its socket or was closed.
+        # An explicit abort or a disconnected client can leave a partial set of results.
         after = results[-1]["id"] if results else "the start"
-        print(f"\nthe client went away during the run (after {after}): see its game log, and hs_err_pid*.log in its run "
+        print(f"\nthe run ended early (after {after}): see its game log, and hs_err_pid*.log in its run "
               "directory if it crashed", file=sys.stderr)
     os.makedirs(STATE, exist_ok=True)
     with open(os.path.join(STATE, "last.json"), "w") as out:
@@ -121,23 +132,34 @@ def run(args, filters):
             print("no tests matched" + (f" {filters}" if filters else ""))
         else:
             skipped = sum(1 for r in results if r.get("skipped"))
-            print(f"\n{len(results) - len(failed)}/{len(results)} passed{f' ({skipped} skipped)' if skipped else ''} in {time.time() - started:.0f} s"
+            flagged = sum(outcome(r) == "FLAG" for r in results)
+            passed = len(results) - len(failed) - skipped
+            print(f"\n{passed} passed ({flagged} with flags), {skipped} skipped, {len(failed)} failed in {time.time() - started:.0f} s"
                   + (f"; failed: {', '.join(r['id'] for r in failed)}" if failed else ""))
     if args.junit:
-        write_junit(args.junit, results)
-    if not done: return 2
+        write_junit(args.junit, results, done)
+    if not done or any(outcome(r) == "ERROR" for r in results): return 2
     return 1 if failed or not results else 0
 
 
-def write_junit(path, results):
-    cases = []
+def write_junit(path, results, done=True):
+    suite = ET.Element("testsuite", name="myriad")
     for r in results:
-        body = "" if r["ok"] else f'<failure message="{escape(r["detail"], {chr(34): "&quot;"})}">{escape(chr(10).join(r.get("lastSteps", [])))}</failure>'
-        cases.append(f'  <testcase classname="{escape(r["id"].split("/")[0])}" name="{escape(r["id"])}" time="{r["millis"] / 1000:.3f}">{body}</testcase>')
-    failures = sum(1 for r in results if not r["ok"])
-    with open(path, "w") as out:
-        out.write(f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="myriad" tests="{len(results)}" failures="{failures}">\n'
-                  + "\n".join(cases) + "\n</testsuite>\n")
+        case = ET.SubElement(suite, "testcase", classname=r["id"].split("/")[0],
+                             name=r["id"], time=f'{r["millis"] / 1000:.3f}')
+        tag = {"FAIL": "failure", "ERROR": "error", "SKIP": "skipped"}.get(outcome(r))
+        if tag:
+            ET.SubElement(case, tag, message=r["detail"]).text = "\n".join(r.get("lastSteps", []))
+        if r["flags"]:
+            ET.SubElement(case, "system-out").text = "\n".join(r["flags"])
+    if not done:
+        case = ET.SubElement(suite, "testcase", classname="driver", name="incomplete run")
+        ET.SubElement(case, "error", message="The run stopped before all results arrived")
+    suite.set("tests", str(len(suite)))
+    for tag, key in (("failure", "failures"), ("error", "errors"), ("skipped", "skipped")):
+        suite.set(key, str(len(suite.findall("testcase/" + tag))))
+    ET.indent(suite)
+    ET.ElementTree(suite).write(path, encoding="utf-8", xml_declaration=True)
 
 
 def last():
